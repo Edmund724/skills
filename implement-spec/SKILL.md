@@ -12,7 +12,7 @@ disable-model-invocation: true
 
 ## GitHub Issue 自动发现与查询约定
 
-默认使用 `gh` CLI 操作当前仓库的 GitHub issues（所有读取命令必须显式传 `--json` 或使用 `gh api`，禁止裸跑 `gh issue view`）：
+默认使用 `gh` CLI 操作当前仓库的 GitHub issues：
 
 1. **自动选定一个主 issue**（当用户未指定具体 issue 号时）：
    - 用 `gh issue list --state open --limit 100 --json number,title,labels,body` 获取当前仓库的 open issues。
