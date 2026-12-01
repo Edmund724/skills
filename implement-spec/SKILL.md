@@ -43,7 +43,7 @@ disable-model-invocation: true
 3. **（可选）共享探索**：若有跨 sub-issue 的共享未知信息，派发探索子 Agent 产出精简笔记保存到仓库外目录。
 4. **准备分支**：创建（或切换到）本次主 issue 的专用工作分支（如 `feat/issue-<number>`）。
 5. **并发推进与状态同步**：并行派发当前所有已解锁的 sub-issues；每当有子 Agent 完成，将其改动合入工作分支、在 GitHub 上关闭对应 sub-issue（`gh issue close <n> --comment "..."` 附简明实现摘要），并立即派发新解锁的 sub-issues，循环推进直至全部 sub-issues 完成。
-6. **整体收尾与关闭主 issue**：在工作分支上做一次整体验证（运行项目构建、类型检查或测试），清理所有临时 worktree，确认该主 issue 下所有 sub-issues 均已关闭后，关闭主 issue（`gh issue close <parent> --comment "..."`）。
+6. **整体收尾与关闭主 issue**：在工作分支上做一次整体验证——若当前仓库已生成 `verify-*` 技能则调用它实测一遍，没有则跑常规构建、类型检查与单测；清理所有临时 worktree，确认该主 issue 下所有 sub-issues 均已关闭后，关闭主 issue（`gh issue close <parent> --comment "..."`）。
 7. **查询剩余待办并汇报**：再次查询仓库剩余的 open issues（识别顶层 open issues 及各自未完成 sub-issue 情况），向用户输出简洁报告，必须包含：
    - **本次完成的 issue**：`#<number> <title>`，用简明语言概括这个 issue 是关于什么、解决了什么问题。
    - **交付详情**：工作分支名、完成的 sub-issues 列表（含编号与标题）及验证结果。
