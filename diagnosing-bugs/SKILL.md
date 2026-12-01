@@ -87,7 +87,7 @@ Do not proceed until you have reproduced **and** minimised.
 
 ## Phase 3: Hypothesise
 
-Generate **3–5 ranked hypotheses** before testing any of them. Single-hypothesis generation anchors on the first plausible idea.
+Generate **3–5 ranked hypotheses** before testing any of them. Single-hypothesis generation anchors on the first plausible idea. When a bug involves a historical regression or a counter-intuitive branch, check the introducing commit and linked issues via the `why` skill first.
 
 Each hypothesis must be **falsifiable**: state the prediction it makes.
 
