@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 ## 目标
 
-每次执行聚焦完成**一个顶层 issue 及其名下所有 sub-issues**：在单一工作分支上高效实现代码，整体验证通过后合并回 `main` 并清理工作分支，关闭已完成的 sub-issues 与该主 issue，并在结束时向用户汇报本次 issue 的核心内容以及仓库中是否还有其他未完成的 issues。
+每次执行聚焦完成**一个顶层 issue 及其名下所有 sub-issues**：在单一工作分支上高效实现代码，整体验证与双轴代码审查通过后合并回 `main` 并清理工作分支，关闭已完成的 sub-issues 与该主 issue，并在结束时向用户汇报本次 issue 的核心内容以及仓库中是否还有其他未完成的 issues。
 
 ## GitHub Issue 自动发现与查询约定
 
@@ -43,9 +43,9 @@ disable-model-invocation: true
 3. **（可选）共享探索**：若有跨 sub-issue 的共享未知信息，派发探索子 Agent 产出精简笔记保存到仓库外目录。
 4. **准备分支**：创建（或切换到）本次主 issue 的专用工作分支（如 `feat/issue-<number>`）。
 5. **并发推进与状态同步**：并行派发当前所有已解锁的 sub-issues；每当有子 Agent 完成，将其改动合入工作分支、在 GitHub 上关闭对应 sub-issue（`gh issue close <n> --comment "..."` 附简明实现摘要），并立即派发新解锁的 sub-issues，循环推进直至全部 sub-issues 完成。
-6. **整体验证与合入 `main`**：在工作分支上做一次整体验证——若当前仓库已生成 `verify-*` 技能则调用它实测一遍，没有则跑常规构建、类型检查与单测；清理所有临时 worktree 与子分支；切换回 `main` 并将工作分支合并进 `main`（若产生冲突则解决冲突并重新验证），合并完成后删除本次工作分支（`git branch -d <branch>`）。除非用户明确要求保留分支或发起 PR，**禁止把已完成改动遗留在工作分支上未合入 `main` 即结束**。
+6. **整体验证、代码审查与合入 `main`**：在工作分支上做一次整体验证——若当前仓库已生成 `verify-*` 技能则调用它实测一遍，没有则跑常规构建、类型检查与单测；清理所有临时 worktree 与子分支；随后调用 `code-review` 技能审查 `main...HEAD`（以主 issue 及全部 sub-issues 为 Spec 基准，并复用刚完成的验证结果），若检出**阻塞项（Blocking）**则在工作分支修复并重跑受影响的验证项；确认无阻塞缺陷后，切换回 `main` 并将工作分支合并进 `main`（若产生冲突则解决冲突并重新验证），合并完成后删除本次工作分支（`git branch -d <branch>`）。除非用户明确要求保留分支或发起 PR，**禁止把已完成改动遗留在工作分支上未合入 `main` 即结束**。
 7. **关闭主 issue**：确认改动已合入 `main` 且该主 issue 下所有 sub-issues 均已关闭后，关闭主 issue（`gh issue close <parent> --comment "..."`）。
 8. **查询剩余待办并汇报**：再次查询仓库剩余的 open issues（识别顶层 open issues 及各自未完成 sub-issue 情况），向用户输出简洁报告，必须包含：
    - **本次完成的 issue**：`#<number> <title>`，用简明语言概括这个 issue 是关于什么、解决了什么问题。
-   - **交付详情**：合入 `main` 的 commit 哈希（及已清理的工作分支名）、完成的 sub-issues 列表（含编号与标题）及验证结果。
+   - **交付详情**：合入 `main` 的 commit 哈希（及已清理的工作分支名）、完成的 sub-issues 列表（含编号与标题）、验证与 `code-review` 审查结果。
    - **剩余未完成 issues**：明确说明仓库里是否还有其他未完成的 issues；若有，列出剩余顶层 open issues 的编号、标题及待办概览，若已全部清零则明确告知。
