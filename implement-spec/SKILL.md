@@ -26,25 +26,31 @@ disable-model-invocation: true
    - 读取主 issue 完整内容与评论：`gh issue view <parent> --json number,title,body,labels,comments`。
    - 获取该主 issue 下的全部 sub-issues：优先调用 `gh api --paginate repos/{owner}/{repo}/issues/<parent>/sub_issues`；同时兜底检查主 issue 正文 task list（`- [ ] #<n>`）及其他 open issues 正文中引用 `Part of #<parent>` / `## Parent` 的子 issue。
    - 对每个 open sub-issue 读取详情与阻塞边：优先检查 GitHub 原生依赖 `gh api repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by`（或 `issue_dependencies_summary.blocked_by`），兜底解析正文中的 `Blocked by` 段落。已关闭的 sub-issue 视为已完成并自动解除其下游阻塞。
-   - 若该主 issue 下没有 sub-issues，则将该主 issue 本身作为单个任务直接实现。
+   - 若该主 issue 下没有 sub-issues（或已有 sub-issues 切分过粗），按下方“自主评估与适度拆分”原则决定直接实现还是本地拆分为执行子任务，不在 GitHub 上补建临时 sub-issues。
 
 ## 核心原则
 
 - **单次聚焦一个主 issue**：一次运行只推进并收尾一个顶层 issue（含其全部 sub-issues），不顺手跨到下一个主 issue，确保分支与交付边界清晰。
-- **动态前沿高并发**：sub-issues 构成带有阻塞关系的任务图。只要存在多个已解除阻塞的 sub-issues，就尽量通过后台子 Agent 并行推进；任意一个子 Agent 完成并合入工作分支后，立即检查是否解锁了新的 sub-issues 并尽快派发，而不是等待整批结束。
-- **按需做共享探索**：仅当多个 sub-issues 依赖同一块不熟悉的代码模块或外部文档时，才先派发一个可选的探索子 Agent，将精简的调研结论（关键文件、接口约定、注意事项）写入仓库外的临时 markdown 文件，作为共享指针提供给后续子 Agent，避免主 Agent 上下文膨胀和重复探索；若任务范围局部且清晰，直接跳过此步。
-- **轻量上下文交接**：派发子 Agent 时使用全新上下文，主要通过指针传递主 issue / sub-issue 编号、调研笔记路径和相关 commit，不要大段重复粘贴已有内容。
+- **自主评估与适度拆分（缓存复用 vs 上下文控制）**：当主 issue 未切分 sub-issues（或单个 sub-issue 范围过大）时，先评估预估改动文件数、跨模块程度、耦合度与依赖层次，再决定是否本地拆分：
+  - **优先保持适度粗粒度，避免过度切碎**：范围局部、改动集中、强耦合，或预计在一个干净上下文内即可完成的任务，直接作为单任务在单一执行流内连续推进，最大化复用 prompt cache 与已读代码上下文，避免频繁冷启动子 Agent 带来的重复探索与合并开销。
+  - **超出单会话舒适区时按高内聚边界拆分**：当任务跨多个相对独立模块、包含明显多阶段依赖，或单次全做会导致上下文显著膨胀（大量无关文件、长日志或多轮纠错稀释注意力）时，本地拆分为少量中等粒度的执行子任务（通常 2–5 个），并在任务图中标明依赖边与文件写入边界：
+    - 同一模块内紧耦合的改动尽量归入同一子任务，让单个子任务足够完整以复用缓存；
+    - 涉及共享接口、类型或底层契约时，先收敛前置子任务锁定接口，再并行推进无文件写重叠的下游子任务；存在写重叠或强顺序依赖的改为串行。
+  - **仅本地编排，不污染 GitHub**：自主拆分的子任务仅用于本次执行调度，不在 GitHub 创建临时 sub-issues；完成后统一汇总到对应主 issue（或原大 sub-issue）的关闭评论中。
+- **动态前沿高并发**：GitHub sub-issues 或本地拆分的执行子任务构成带有阻塞关系的任务图。只要存在多个已解除阻塞且无文件写重叠的子任务，就尽量通过后台子 Agent 并行推进；任意一个子 Agent 完成并合入工作分支后，立即检查是否解锁了新的子任务并尽快派发，而不是等待整批结束。
+- **按需做共享探索**：仅当多个子任务依赖同一块不熟悉的代码模块或外部文档时，才先派发一个可选的探索子 Agent，将精简的调研结论（关键文件、接口约定、注意事项）写入仓库外的临时 markdown 文件，作为共享指针提供给后续子 Agent，避免主 Agent 上下文膨胀和重复探索；若任务范围局部且清晰，直接跳过此步。
+- **轻量上下文交接**：派发子 Agent 时使用全新上下文，主要通过指针传递主 issue / sub-issue 编号（或本地子任务目标与文件边界）、调研笔记路径和相关 commit，不要大段重复粘贴已有内容。
 - **会话级独立 Worktree 隔离**：每次运行都必须基于 `main` 在主仓库目录之外创建独立的 git worktree 与专用工作分支（如 `../<repo>-wt-issue-<number>`，分支 `feat/issue-<number>`），所有文件读写、构建、测试与审查均在该 worktree 内完成，**严禁在主仓库工作区切换分支或修改文件**，确保互不知情的并发会话彼此隔离。
-- **并发隔离但不机械化**：主 issue 本身运行在独立 worktree 中，若当前只有单个小任务或强耦合改动，直接在该主 issue worktree 内推进即可；当多个 sub-issues 并行修改代码时，基于主 issue 分支为每个子 Agent 创建独立的子 worktree 与子分支（如 `feat/issue-<number>-sub-<sub_number>`），完成后合入主 issue worktree 并清理子 worktree 与子分支。
+- **并发隔离但不机械化**：主 issue 本身运行在独立 worktree 中，若当前只有单个任务或强耦合改动，直接在该主 issue worktree 内推进即可；若拆分为串行阶段仅需隔离上下文，可在主 issue worktree 内按阶段依次派发新上下文子 Agent，无需额外创建子 worktree；仅当多个子任务并行修改代码时，才基于主 issue 分支为每个子 Agent 创建独立的子 worktree 与子分支（如 `feat/issue-<number>-sub-<sub_number>` 或 `feat/issue-<number>-task-<k>`），完成后合入主 issue worktree 并清理子 worktree 与子分支。
 - **自然开发与验证**：不强制特定开发流派，按仓库现有代码风格自然实现，并利用项目已有的测试、类型检查或构建脚本验证结果。
 
 ## 流程
 
 1. **定位目标**：若用户未指定 issue 号，按上述约定自动选取一个顶层 open issue；若已指定，直接读取该 issue。
-2. **解析范围与依赖**：阅读主 issue 及全部 sub-issues，梳理任务依赖图与初始可并行执行的 sub-issues（已关闭的跳过）。
-3. **（可选）共享探索**：若有跨 sub-issue 的共享未知信息，派发探索子 Agent 产出精简笔记保存到仓库外目录。
+2. **解析范围与依赖**：阅读主 issue 及全部 sub-issues，梳理任务依赖图与初始可并行执行的任务（已关闭的 sub-issue 跳过）。若主 issue 未切分 sub-issues（或单个 sub-issue 明显过大），按“自主评估与适度拆分”原则评估工作量与耦合度，决定单任务直通或在本地拆分为带依赖与文件边界的执行子任务图。
+3. **（可选）共享探索**：若有跨子任务的共享未知信息，派发探索子 Agent 产出精简笔记保存到仓库外目录。
 4. **准备独立 worktree 与工作分支**：基于 `main` 在主仓库之外创建本次主 issue 的专用 worktree 与分支（如 `git worktree add -b feat/issue-<number> ../<repo>-wt-issue-<number> main`）。若自动选题时因并发会话竞争导致目标分支或目录已存在，顺延选取下一个未被占用的顶层 open issue。后续步骤 5–6 的所有开发、合并、验证与审查均在该 worktree 目录内执行，严禁修改主仓库工作区。
-5. **并发推进与状态同步**：在主 issue worktree 中并行派发当前所有已解锁的 sub-issues；每当有子 Agent 完成，将其改动合入主 issue worktree 的工作分支、清理对应子 worktree 与子分支、在 GitHub 上关闭对应 sub-issue（`gh issue close <n> --comment "..."` 附简明实现摘要），并立即派发新解锁的 sub-issues，循环推进直至全部 sub-issues 完成。
+5. **并发推进与状态同步**：在主 issue worktree 中按任务图推进当前已解锁的子任务（无写重叠时并行派发，有写重叠或强顺序依赖时串行）；每当有子 Agent 完成，将其改动合入主 issue worktree 的工作分支（若使用了子 worktree，同步清理对应子 worktree 与子分支）；若为 GitHub sub-issue，在 GitHub 上关闭对应 sub-issue（`gh issue close <n> --comment "..."` 附简明实现摘要），若为本地拆分的执行子任务则记录完成摘要待主 issue（或原大 sub-issue）关闭时一并汇总；随后立即派发新解锁的子任务，循环推进直至全部任务完成。
 6. **整体验证、代码审查与安全合入 `main`**：
    - 在主 issue worktree 内做一次整体验证——若当前仓库已生成 `verify-*` 技能则调用它实测一遍，没有则跑常规构建、类型检查与单测；确认所有子 worktree 与子分支均已清理。
    - 在主 issue worktree 内调用 `code-review` 技能审查 `main...HEAD`（以主 issue 及全部 sub-issues 为 Spec 基准，并复用刚完成的验证结果），若检出**阻塞项（Blocking）**则在当前 worktree 修复并重跑受影响的验证项。
@@ -58,5 +64,5 @@ disable-model-invocation: true
 7. **关闭主 issue**：确认改动已合入 `main` 且该主 issue 下所有 sub-issues 均已关闭后，关闭主 issue（`gh issue close <parent> --comment "..."`）。
 8. **查询剩余待办并汇报**：再次查询仓库剩余的 open issues（识别顶层 open issues 及各自未完成 sub-issue 情况），向用户输出简洁报告，必须包含：
    - **本次完成的 issue**：`#<number> <title>`，用简明语言概括这个 issue 是关于什么、解决了什么问题。
-   - **交付详情**：合入 `main` 的 commit 哈希、已清理的 worktree 路径与工作分支名（若因主仓库脏改动保留，显式列出路径与原因）、完成的 sub-issues 列表（含编号与标题）、验证与 `code-review` 审查结果。
+   - **交付详情**：合入 `main` 的 commit 哈希、已清理的 worktree 路径与工作分支名（若因主仓库脏改动保留，显式列出路径与原因）、完成的 sub-issues 列表（含编号与标题；若采用本地自主拆分，列出各执行子任务摘要）、验证与 `code-review` 审查结果。
    - **剩余未完成 issues**：明确说明仓库里是否还有其他未完成的 issues；若有，列出剩余顶层 open issues 的编号、标题及待办概览，若已全部清零则明确告知。
