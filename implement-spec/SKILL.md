@@ -61,7 +61,7 @@ disable-model-invocation: true
 5. **并发推进、前置守卫与状态同步**：在本次工作目录中按任务图推进当前已解锁的子任务（无写重叠时并行派发，有写重叠或强顺序依赖时串行）；首批核心改动落盘后即执行最轻量的类型检查与预算/静态守卫校验，尽早暴露红线问题而非攒到末尾。每当有子 Agent 完成，将其改动合入本次工作分支（若使用了子 worktree，同步清理对应子 worktree 与子分支）；若为 GitHub sub-issue，在 GitHub 上关闭对应 sub-issue（`gh issue close <n> --comment "..."` 附简明实现摘要），若为本地拆分的执行子任务则记录完成摘要待主 issue（或原大 sub-issue）关闭时一并汇总；随后立即派发新解锁的子任务，循环推进直至全部任务完成。若子 Agent 因瞬态错误中断，优先通过 `send_message` 续跑原上下文或派发新上下文子 Agent 接管该子 worktree，主协调器不下场承接多轮编码或体积瘦身。
 6. **整体验证、代码审查与安全合入 `main`**：
    - 在本次工作目录内做一次整体验证——若当前仓库已生成 `verify-*` 技能则调用它实测一遍，没有则跑常规构建、类型检查与单测；确认所有子 worktree 与子分支均已清理。
-   - 在本次工作目录内调用 `code-review` 技能审查 `main...HEAD`（以主 issue 及全部 sub-issues 为 Spec 基准，并复用刚完成的验证结果），若检出**阻塞项（Blocking）**则在当前工作目录修复并重跑受影响的验证项。
+   - 在本次工作目录内调用 `code-review` 技能审查 `main...HEAD`（以主 issue 及全部 sub-issues 为 Spec 基准，并复用刚完成的验证结果）；对报告中的高/中/低问题做批判性复核与裁决——确认需要修复的在当前工作目录修复、重跑受影响的验证项并交回原审查子 Agent 同会话复审，决定不修复的写明理由后保留。
    - **同步最新 `main` 并解决冲突**：在当前 `feat/issue-<number>` 分支执行 `git merge main`（或 `git rebase main`），若有冲突就在当前工作目录解决并重跑受影响的验证，确保 `feat/issue-<number>` 包含最新 `main` 且可快进合入。
    - **快进合入 `main` 并收尾清理**：
      - **主工作区复用模式**：确认工作区干净后切回 `main`（`git switch main`）并执行 `git merge --ff-only feat/issue-<number>`（若期间其他并发会话推进了 `main` 导致快进失败，切回 `feat/issue-<number>` 重新同步 `main` 并复验后再快进合入）；合入成功后删除工作分支（`git branch -d feat/issue-<number>`）并移除锁目录 `<git-common-dir>/implement-spec-main.lock/`。
