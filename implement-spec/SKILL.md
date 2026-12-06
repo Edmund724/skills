@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 ## 目标
 
-每次执行聚焦完成**一个顶层 issue 及其名下所有 sub-issues**：在**独立的 git worktree 与专用工作分支**上高效实现代码（不触碰主仓库工作区），整体验证与双轴代码审查通过后合并回 `main` 并清理该 worktree 与工作分支，关闭已完成的 sub-issues 与该主 issue，并在结束时向用户汇报本次 issue 的核心内容以及仓库中是否还有其他未完成的 issues。
+每次执行聚焦完成**一个顶层 issue 及其名下所有 sub-issues**：在**专用工作分支**上高效实现代码（主仓库干净且空闲时优先复用主工作区，否则自动创建独立 git worktree 隔离执行），整体验证与双轴代码审查通过后合并回 `main` 并清理工作分支（及锁或 worktree），关闭已完成的 sub-issues 与该主 issue，并在结束时向用户汇报本次 issue 的核心内容以及仓库中是否还有其他未完成的 issues。
 
 ## GitHub Issue 自动发现与查询约定
 
@@ -18,7 +18,7 @@ disable-model-invocation: true
    - 用 `gh issue list --state open --limit 100 --json number,title,labels,body` 获取当前仓库的 open issues。
    - 过滤掉本身属于其他 open issue 的 sub-issue（优先通过原生父子关系判断，如 `gh api repos/{owner}/{repo}/issues/<n>/parent`，兜底检查正文是否包含 `Part of #<parent>` 或 `## Parent` 指向某个 open issue），只保留**顶层 open issues**。
    - 跳过明确标记为等待人工或阻塞的 issue（如含 `needs-human`、`blocked`、`wontfix`、`on-hold` 等标签）。
-   - 检查 `git worktree list` 与本地分支 `feat/issue-*`，跳过已被其他活跃 worktree 或未合并本地分支占用的 issue，避免多个并发会话选中同一个 issue。
+   - 检查主工作区锁（`<git-common-dir>/implement-spec-main.lock/`）、`git worktree list` 与本地分支 `feat/issue-*`，跳过已被主工作区锁、其他活跃 worktree 或未合并本地分支占用的 issue，避免多个并发会话选中同一个 issue。
    - 从剩余顶层 open issues 中选定 1 个：优先选带 `ready-for-agent` 标签或已有未完成 sub-issues 的 issue；同优先级按编号从小到大（最先创建的）选取。
    - 若没有任何可执行的 open issue，直接向用户报告“当前仓库没有未完成的 open issue”并结束。
 
@@ -39,31 +39,41 @@ disable-model-invocation: true
     - 若单流运行中上下文已膨胀并进入多轮返工期，优先把剩余收口交给新上下文子 Agent 或先压缩上下文，不在高延迟长上下文中逐轮试错。
   - **仅本地编排，不污染 GitHub**：自主拆分的子任务仅用于本次执行调度，不在 GitHub 创建临时 sub-issues；完成后统一汇总到对应主 issue（或原大 sub-issue）的关闭评论中。
 - **动态前沿高并发**：GitHub sub-issues 或本地拆分的执行子任务构成带有阻塞关系的任务图。只要存在多个已解除阻塞且无文件写重叠的子任务，就尽量通过后台子 Agent 并行推进；任意一个子 Agent 完成并合入工作分支后，立即检查是否解锁了新的子任务并尽快派发，而不是等待整批结束。
-- **按需做共享探索**：仅当最终拆分为 `≥ 3` 个实现子任务且依赖同一块不熟悉的代码模块或外部文档时，才先派发**单路**只读探索子 Agent，显式指定轻量快速模型（`Model: "flash"`），将精简锚点笔记（仅含关键文件路径与行号区间、接口签名及架构约束红线，不写长篇综述）写入仓库外临时 markdown 文件作为共享指针；若为单任务直通或仅拆 1–2 个子任务，直接跳过此步，由实现者就地读码，避免双倍探索。
+- **按需做共享探索**：仅当最终拆分为 `≥ 3` 个实现子任务且依赖同一块不熟悉的代码模块或外部文档时，才先派发**单路**只读探索子 Agent 定位代码锚点，优先使用便宜的轻量模型（优先 `Model: "flash_lite"`，较复杂或不可用时退回 `Model: "flash"`），将精简锚点笔记（仅含关键文件路径与行号区间、接口签名及架构约束红线，不写长篇综述）写入仓库外临时 markdown 文件作为共享指针；若为单任务直通或仅拆 1–2 个子任务，直接跳过此步，由实现者就地读码，避免双倍探索。
 - **轻量上下文交接**：派发子 Agent 时使用全新上下文，主要通过指针传递主 issue / sub-issue 编号（或本地子任务目标与文件边界）、调研笔记路径和相关 commit，不要大段重复粘贴已有内容。
-- **会话级独立 Worktree 隔离**：每次运行都必须基于 `main` 在主仓库目录之外创建独立的 git worktree 与专用工作分支（如 `../<repo>-wt-issue-<number>`，分支 `feat/issue-<number>`），所有文件读写、构建、测试与审查均在该 worktree 内完成，**严禁在主仓库工作区切换分支或修改文件**，确保互不知情的并发会话彼此隔离。
-- **并发隔离但不机械化**：主 issue 本身运行在独立 worktree 中，若当前只有单个任务或强耦合改动，直接在该主 issue worktree 内推进即可；若拆分为串行阶段仅需隔离上下文，可在主 issue worktree 内按阶段依次派发新上下文子 Agent，无需额外创建子 worktree；仅当多个子任务并行修改代码时，才基于主 issue 分支为每个子 Agent 创建独立的子 worktree 与子分支（如 `feat/issue-<number>-sub-<sub_number>` 或 `feat/issue-<number>-task-<k>`），完成后合入主 issue worktree 并清理子 worktree 与子分支。
+- **主工作区按需复用与并发 Worktree 隔离**：通过共享 `.git` 公共目录（`git rev-parse --git-common-dir`）下的原子锁目录 `<git-common-dir>/implement-spec-main.lock/` 协调并发会话：
+  - **优先复用主工作区**：仅当主仓库当前在 `main`、工作区完全干净（`git status --porcelain` 为空）且 `mkdir` 原子创建锁目录成功时，才复用主工作区并在锁内记录 `issue`、分支名与启动时间，同时**必须切到专用分支 `feat/issue-<number>` 开发（严禁直接在 `main` 上修改）**，既省去冷构建与依赖重建开销，也不阻塞并发 worktree 会话快进更新 `main`。
+  - **并发或非空闲时自动隔离**：任一准入条件不满足（主工作区有未提交改动、不在 `main`、或抢锁失败）时，**严禁触碰主仓库工作区**，改为基于 `main` 在主仓库目录之外创建独立 git worktree 与专用分支（如 `../<repo>-wt-issue-<number>`，分支 `feat/issue-<number>`）。
+  - **残留死锁保守兜底**：若锁目录已存在，仅当锁中记录的分支已不存在且主工作区已干净回到 `main` 时，才自动视为过期锁清理并重试抢占；其他无法确认会话是否仍在运行的情况一律按“已占用”处理、直接开独立 worktree，并在最终汇报中提示残留锁路径。
+- **并发隔离但不机械化**：主 issue 运行在本次选定的工作目录（复用的主工作区或独立 worktree）与 `feat/issue-<number>` 分支中。若当前只有单个任务或强耦合改动，直接在该工作目录内推进即可；若拆分为串行阶段仅需隔离上下文，可在该工作目录内按阶段依次派发新上下文子 Agent，无需额外创建子 worktree；仅当多个子任务并行修改代码时，才基于主 issue 分支为每个子 Agent 创建独立的子 worktree 与子分支（如 `feat/issue-<number>-sub-<sub_number>` 或 `feat/issue-<number>-task-<k>`），完成后合入主 issue 工作分支并清理子 worktree 与子分支。
 - **自然开发与验证**：不强制特定开发流派，按仓库现有代码风格自然实现，并利用项目已有的测试、类型检查或构建脚本验证结果。
 
 ## 流程
 
 1. **定位目标**：若用户未指定 issue 号，按上述约定自动选取一个顶层 open issue；若已指定，直接读取该 issue。
 2. **解析范围、硬约束与依赖**：阅读主 issue 及全部 sub-issues，核对仓库现行硬约束（构建产物体积预算余量、静态依赖图守卫、lint 棘轮规则等），梳理任务依赖图与初始可并行执行的任务（已关闭的 sub-issue 跳过）。若主 issue 未切分 sub-issues（或单个 sub-issue 明显过大），按“自主评估与适度拆分”原则评估工作量与耦合度，决定单任务直通或在本地拆分为带依赖、文件边界与硬约束契约的执行子任务图。
-3. **（可选）共享探索**：仅当拆分为 `≥ 3` 个实现子任务且存在跨子任务的共享未知信息时，派发单路轻量模型（`Model: "flash"`）只读探索子 Agent，产出精简锚点笔记保存到仓库外目录。
-4. **准备独立 worktree 与工作分支**：基于 `main` 在主仓库之外创建本次主 issue 的专用 worktree 与分支（如 `git worktree add -b feat/issue-<number> ../<repo>-wt-issue-<number> main`）。若自动选题时因并发会话竞争导致目标分支或目录已存在，顺延选取下一个未被占用的顶层 open issue。后续步骤 5–6 的所有开发、合并、验证与审查均在该 worktree 目录内执行，严禁修改主仓库工作区。
-5. **并发推进、前置守卫与状态同步**：在主 issue worktree 中按任务图推进当前已解锁的子任务（无写重叠时并行派发，有写重叠或强顺序依赖时串行）；首批核心改动落盘后即执行最轻量的类型检查与预算/静态守卫校验，尽早暴露红线问题而非攒到末尾。每当有子 Agent 完成，将其改动合入主 issue worktree 的工作分支（若使用了子 worktree，同步清理对应子 worktree 与子分支）；若为 GitHub sub-issue，在 GitHub 上关闭对应 sub-issue（`gh issue close <n> --comment "..."` 附简明实现摘要），若为本地拆分的执行子任务则记录完成摘要待主 issue（或原大 sub-issue）关闭时一并汇总；随后立即派发新解锁的子任务，循环推进直至全部任务完成。若子 Agent 因瞬态错误中断，优先通过 `send_message` 续跑原上下文或派发新上下文子 Agent 接管该子 worktree，主协调器不下场承接多轮编码或体积瘦身。
+3. **（可选）共享探索**：仅当拆分为 `≥ 3` 个实现子任务且存在跨子任务的共享未知信息时，派发单路轻量模型（优先 `Model: "flash_lite"`，必要时退回 `Model: "flash"`）只读探索子 Agent 定位代码锚点，产出精简锚点笔记保存到仓库外目录。
+4. **准备工作目录与专用分支**：
+   - 先检查主工作区是否满足复用条件（当前在 `main` 且 `git status --porcelain` 为空），并尝试在 `<git-common-dir>/implement-spec-main.lock/` 执行原子 `mkdir` 抢锁（若锁已存在且满足过期锁判定条件则清理后重试；否则视为已被占用）。
+   - **抢锁成功（主工作区复用模式）**：在锁目录内写入 `meta`（含 `issue`、分支名 `feat/issue-<number>`、启动时间），并在主工作区基于 `main` 切出专用分支（`git switch -c feat/issue-<number> main`）。
+   - **未满足条件或抢锁失败（独立 worktree 模式）**：基于 `main` 在主仓库之外创建独立 worktree 与分支（如 `git worktree add -b feat/issue-<number> ../<repo>-wt-issue-<number> main`），严禁修改主仓库工作区。
+   - 若自动选题时因并发会话竞争导致目标分支或目录已存在，释放刚申请的主工作区锁（如有）或更新锁元数据，顺延选取下一个未被占用的顶层 open issue。后续步骤 5–6 的所有开发、合并、验证与审查均在本次选定的工作目录内执行。
+5. **并发推进、前置守卫与状态同步**：在本次工作目录中按任务图推进当前已解锁的子任务（无写重叠时并行派发，有写重叠或强顺序依赖时串行）；首批核心改动落盘后即执行最轻量的类型检查与预算/静态守卫校验，尽早暴露红线问题而非攒到末尾。每当有子 Agent 完成，将其改动合入本次工作分支（若使用了子 worktree，同步清理对应子 worktree 与子分支）；若为 GitHub sub-issue，在 GitHub 上关闭对应 sub-issue（`gh issue close <n> --comment "..."` 附简明实现摘要），若为本地拆分的执行子任务则记录完成摘要待主 issue（或原大 sub-issue）关闭时一并汇总；随后立即派发新解锁的子任务，循环推进直至全部任务完成。若子 Agent 因瞬态错误中断，优先通过 `send_message` 续跑原上下文或派发新上下文子 Agent 接管该子 worktree，主协调器不下场承接多轮编码或体积瘦身。
 6. **整体验证、代码审查与安全合入 `main`**：
-   - 在主 issue worktree 内做一次整体验证——若当前仓库已生成 `verify-*` 技能则调用它实测一遍，没有则跑常规构建、类型检查与单测；确认所有子 worktree 与子分支均已清理。
-   - 在主 issue worktree 内调用 `code-review` 技能审查 `main...HEAD`（以主 issue 及全部 sub-issues 为 Spec 基准，并复用刚完成的验证结果），若检出**阻塞项（Blocking）**则在当前 worktree 修复并重跑受影响的验证项。
-   - **同步最新 `main` 并解决冲突**：在独立 worktree 内执行 `git merge main`（或 `git rebase main`），若有冲突就在独立 worktree 内解决并重跑受影响的验证，确保 `feat/issue-<number>` 包含最新 `main` 且可快进合入。
-   - **快进合入 `main`**：
-     - 若主仓库当前检出 `main` 且工作区干净，在主仓库执行 `git merge --ff-only feat/issue-<number>`；若期间其他并发会话推进了 `main` 导致快进失败，回到独立 worktree 重新同步 `main` 并复验后再快进合入。
-     - 若主仓库当前不在 `main`，可用 `git fetch . feat/issue-<number>:main` 快进更新本地 `main` 引用而不切换主仓库分支。
-     - 若主仓库当前检出 `main` 但存在未提交改动，严禁触碰主仓库工作区，保留独立 worktree 与工作分支并向用户报告待手动合入。
+   - 在本次工作目录内做一次整体验证——若当前仓库已生成 `verify-*` 技能则调用它实测一遍，没有则跑常规构建、类型检查与单测；确认所有子 worktree 与子分支均已清理。
+   - 在本次工作目录内调用 `code-review` 技能审查 `main...HEAD`（以主 issue 及全部 sub-issues 为 Spec 基准，并复用刚完成的验证结果），若检出**阻塞项（Blocking）**则在当前工作目录修复并重跑受影响的验证项。
+   - **同步最新 `main` 并解决冲突**：在当前 `feat/issue-<number>` 分支执行 `git merge main`（或 `git rebase main`），若有冲突就在当前工作目录解决并重跑受影响的验证，确保 `feat/issue-<number>` 包含最新 `main` 且可快进合入。
+   - **快进合入 `main` 并收尾清理**：
+     - **主工作区复用模式**：确认工作区干净后切回 `main`（`git switch main`）并执行 `git merge --ff-only feat/issue-<number>`（若期间其他并发会话推进了 `main` 导致快进失败，切回 `feat/issue-<number>` 重新同步 `main` 并复验后再快进合入）；合入成功后删除工作分支（`git branch -d feat/issue-<number>`）并移除锁目录 `<git-common-dir>/implement-spec-main.lock/`。
+     - **独立 worktree 模式**：
+       - 若主仓库当前检出 `main` 且工作区干净，在主仓库执行 `git merge --ff-only feat/issue-<number>`；若期间其他并发会话推进了 `main` 导致快进失败，回到独立 worktree 重新同步 `main` 并复验后再快进合入。
+       - 若主仓库当前不在 `main`（包括被另一个复用主工作区的会话切到了 `feat/issue-*`），用 `git fetch . feat/issue-<number>:main` 快进更新本地 `main` 引用而不切换主仓库分支。
+       - 若主仓库当前检出 `main` 但存在未提交改动，严禁触碰主仓库工作区，保留独立 worktree 与工作分支并向用户报告待手动合入。
+       - 确认已合入 `main` 后，先移除独立 worktree（`git worktree remove <worktree_path>`，并清理独立构建缓存目录如有），再删除工作分支（`git branch -d feat/issue-<number>`）。
      - 若遇 `.git/index.lock`（`File exists`）并发锁冲突，短暂重试数次，禁止删锁。
-   - **清理 worktree 与分支**：确认已合入 `main` 后，先移除独立 worktree（`git worktree remove <worktree_path>`，并清理独立构建缓存目录如有），再删除工作分支（`git branch -d feat/issue-<number>`）。除非用户明确要求保留分支/发起 PR，或因主仓库 `main` 存在脏改动而阻塞，**禁止把已完成改动遗留在工作分支上未合入 `main` 即结束**。
+     - 除非用户明确要求保留分支/发起 PR，或因主仓库 `main` 存在脏改动而阻塞，**禁止把已完成改动遗留在工作分支上未合入 `main` 即结束**。
 7. **关闭主 issue**：确认改动已合入 `main` 且该主 issue 下所有 sub-issues 均已关闭后，关闭主 issue（`gh issue close <parent> --comment "..."`）。
 8. **查询剩余待办并汇报**：再次查询仓库剩余的 open issues（识别顶层 open issues 及各自未完成 sub-issue 情况），向用户输出简洁报告，必须包含：
    - **本次完成的 issue**：`#<number> <title>`，用简明语言概括这个 issue 是关于什么、解决了什么问题。
-   - **交付详情**：合入 `main` 的 commit 哈希、已清理的 worktree 路径与工作分支名（若因主仓库脏改动保留，显式列出路径与原因）、完成的 sub-issues 列表（含编号与标题；若采用本地自主拆分，列出各执行子任务摘要）、验证与 `code-review` 审查结果。
+   - **交付详情**：合入 `main` 的 commit 哈希、执行模式与清理情况（主工作区复用已释放锁，或已清理的 worktree 路径与工作分支名；若因主仓库脏改动保留 worktree 或检测到疑似残留锁，显式列出路径与原因）、完成的 sub-issues 列表（含编号与标题；若采用本地自主拆分，列出各执行子任务摘要）、验证与 `code-review` 审查结果。
    - **剩余未完成 issues**：明确说明仓库里是否还有其他未完成的 issues；若有，列出剩余顶层 open issues 的编号、标题及待办概览，若已全部清零则明确告知。
