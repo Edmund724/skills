@@ -17,6 +17,15 @@
         "dest": "~/.dsh/AGENTS.md",
         "mode": "link"
       }
+    },
+    {
+      "name": "opencode",
+      "detect": "~/.config/opencode",
+      "rules": {
+        "src": "AGENTS.md",
+        "dest": "~/.config/opencode/AGENTS.md",
+        "mode": "link"
+      }
     }
   ]
 }

@@ -6,7 +6,7 @@
 
 | 文件 | 职责 |
 | :--- | :--- |
-| `targets.json` | 声明目标工具（`antigravity`、`dsh`）的探测路径与 `AGENTS.md` 规则链接配置 |
+| `targets.json` | 声明目标工具（`antigravity`、`dsh`、`opencode`）的探测路径与 `AGENTS.md` 规则链接配置 |
 | `sync.ps1` | 本地幂等同步脚本，建立 `AGENTS.md` 链接、清理旧版重复技能目录，并同步 `agy-fast-io` 与 `config.json` 权限规则 |
 | `install.ps1` | 远程一键引导脚本，负责克隆或更新仓库至 `~/.agents/skills` 并调用 `sync.ps1` |
 
@@ -16,7 +16,7 @@
 irm https://raw.githubusercontent.com/Edmund724/skills/main/install.ps1 | iex
 ```
 
-默认对 `antigravity` 始终执行；其他目标（如 `dsh`）仅在检测到配置目录时执行，不会自动创建。
+默认对 `antigravity` 始终执行；其他目标（如 `dsh`、`opencode`）仅在检测到配置目录时执行，不会自动创建。
 
 ## 日常同步
 
