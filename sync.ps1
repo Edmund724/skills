@@ -2,7 +2,8 @@
 param(
     [switch]$Pull,
     [switch]$DryRun,
-    [string[]]$Target
+    [string[]]$Target,
+    [string]$OpenCodeProxy = "http://127.0.0.1:7890"
 )
 
 $ErrorActionPreference = "Stop"
@@ -458,6 +459,72 @@ function Sync-AntigravityExtras {
     Sync-AntigravityPermissions -ConfigPath $antigravityConfigPath -AllowRules $allowRules -AskRules $askRules -DenyRules $denyRules
 }
 
+function Resolve-OpenCodeCli {
+    $cmd = Get-Command opencode -ErrorAction SilentlyContinue
+    if ($cmd) {
+        return $cmd.Source
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $desktopCli = Join-Path $env:LOCALAPPDATA "Programs\ai.opencode.desktop\resources\opencode-cli.exe"
+        if (Test-Path -LiteralPath $desktopCli -PathType Leaf) {
+            return $desktopCli
+        }
+    }
+    return $null
+}
+
+function Sync-OpenCodeExtras {
+    param(
+        [Parameter(Mandatory)] [string]$ProxyUrl
+    )
+    if ([string]::IsNullOrWhiteSpace($ProxyUrl)) {
+        Write-Host "跳过 OpenCode 代理配置：未指定代理地址。" -ForegroundColor DarkGray
+        return
+    }
+
+    $cli = Resolve-OpenCodeCli
+    if (-not $cli) {
+        Write-Host "跳过 OpenCode 代理配置：未检测到 opencode CLI。" -ForegroundColor DarkGray
+        return
+    }
+
+    $global:LASTEXITCODE = 0
+    $rawEnv = (& $cli service get env) -join "`n"
+    if ($LASTEXITCODE -ne 0) {
+        throw "读取 OpenCode 后台服务环境变量失败 (退出码: $LASTEXITCODE)"
+    }
+
+    $currentEnv = if ([string]::IsNullOrWhiteSpace($rawEnv)) {
+        [PSCustomObject]@{}
+    } else {
+        $rawEnv | ConvertFrom-Json -ErrorAction Stop
+    }
+
+    $httpProp = $currentEnv.PSObject.Properties["HTTP_PROXY"]
+    $httpsProp = $currentEnv.PSObject.Properties["HTTPS_PROXY"]
+    $needHttp = (-not $httpProp) -or ([string]$httpProp.Value -ne $ProxyUrl)
+    $needHttps = (-not $httpsProp) -or ([string]$httpsProp.Value -ne $ProxyUrl)
+
+    if (-not $needHttp -and -not $needHttps) {
+        Write-Host "OpenCode 后台服务代理已是最新 ($ProxyUrl)，无需修改。"
+        return
+    }
+
+    if ($DryRun) {
+        Write-Action "将为 OpenCode 后台服务设置 HTTP_PROXY / HTTPS_PROXY = $ProxyUrl 并启动服务"
+        return
+    }
+
+    if ($needHttp) {
+        Invoke-Native { & $cli service set env HTTP_PROXY $ProxyUrl } "设置 OpenCode HTTP_PROXY 失败"
+    }
+    if ($needHttps) {
+        Invoke-Native { & $cli service set env HTTPS_PROXY $ProxyUrl } "设置 OpenCode HTTPS_PROXY 失败"
+    }
+    Invoke-Native { & $cli service start } "启动 OpenCode 后台服务失败"
+    Write-Action "已为 OpenCode 后台服务配置代理: $ProxyUrl"
+}
+
 if (-not (Test-Path -LiteralPath $ConfigFile -PathType Leaf)) {
     throw "未找到配置文件: $ConfigFile"
 }
@@ -484,6 +551,7 @@ if ($Target -and $Target.Count -gt 0) {
 }
 
 $antigravitySelected = [bool]($selectedTargets | Where-Object { $_.name -ieq "antigravity" })
+$opencodeSelected = [bool]($selectedTargets | Where-Object { $_.name -ieq "opencode" })
 
 if ($Pull) {
     if ($DryRun) {
@@ -538,6 +606,12 @@ $geminiConfigDir = Expand-UserPath "~/.gemini/config"
 if ($antigravitySelected -and ((Test-Path -LiteralPath $geminiConfigDir) -or $DryRun)) {
     Write-Host "==> 同步 Antigravity 专属扩展与权限规则..." -ForegroundColor Cyan
     Sync-AntigravityExtras
+}
+
+$opencodeConfigDir = Expand-UserPath "~/.config/opencode"
+if ($opencodeSelected -and ((Test-Path -LiteralPath $opencodeConfigDir) -or (Resolve-OpenCodeCli) -or $DryRun)) {
+    Write-Host "==> 同步 OpenCode 后台服务代理配置..." -ForegroundColor Cyan
+    Sync-OpenCodeExtras -ProxyUrl $OpenCodeProxy
 }
 
 Write-Host "同步完成。" -ForegroundColor Green
