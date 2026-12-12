@@ -19,6 +19,15 @@
       }
     },
     {
+      "name": "codex",
+      "detect": "~/.codex",
+      "rules": {
+        "src": "AGENTS.md",
+        "dest": "~/.codex/AGENTS.md",
+        "mode": "link"
+      }
+    },
+    {
       "name": "opencode",
       "detect": "~/.config/opencode",
       "rules": {
