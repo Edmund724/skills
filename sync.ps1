@@ -459,6 +459,53 @@ function Sync-AntigravityExtras {
     Sync-AntigravityPermissions -ConfigPath $antigravityConfigPath -AllowRules $allowRules -AskRules $askRules -DenyRules $denyRules
 }
 
+function Install-AndroidCli {
+    param(
+        [Parameter(Mandatory)] [string]$CliPath
+    )
+    if ($DryRun) {
+        Write-Action "将为当前用户安装 Google Android CLI 到 $CliPath"
+        return
+    }
+
+    $url = "https://dl.google.com/android/cli/latest/windows_x86_64/install.cmd"
+    $installer = Join-Path ([System.IO.Path]::GetTempPath()) "android-cli-$([guid]::NewGuid()).cmd"
+    try {
+        Write-Action "正在为当前用户安装 Google Android CLI..."
+        Invoke-Native { curl.exe -fsSL $url -o $installer } "下载 Android CLI 安装脚本失败，请检查网络后重新同步"
+        Invoke-Native { & $installer } "Android CLI 安装失败，请检查安装输出后重新同步"
+    } finally {
+        Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
+    }
+    if (-not (Test-Path -LiteralPath $CliPath -PathType Leaf)) {
+        throw "安装后未找到 $CliPath，请检查 Android CLI 安装目录和用户 PATH 后重新同步。"
+    }
+    Invoke-Native { & $CliPath --version } "Android CLI 初始化失败，请运行 android --version 检查安装"
+}
+
+function Sync-AndroidCli {
+    $cli = (Get-Command android.exe -CommandType Application -ErrorAction SilentlyContinue).Path
+    if (-not $cli) {
+        $cli = Expand-UserPath "~/AppData/AndroidCLI/android.exe"
+        if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) {
+            Install-AndroidCli -CliPath $cli
+        }
+    }
+
+    $skill = Expand-UserPath "~/.agents/skills/android-cli/SKILL.md"
+    if (Test-Path -LiteralPath $skill -PathType Leaf) {
+        return
+    }
+    if ($DryRun) {
+        Write-Action "将执行 android init，为检测到的 Agent 安装 android-cli 技能"
+        return
+    }
+    Invoke-Native { & $cli init } "未能安装 android-cli 技能，请根据上方 android init 的错误信息处理后重新同步"
+    if (-not (Test-Path -LiteralPath $skill -PathType Leaf)) {
+        throw "android init 执行后未找到 $skill，请检查 Android CLI 输出的技能安装目录。"
+    }
+}
+
 function Resolve-OpenCodeCli {
     $cmd = Get-Command opencode -ErrorAction SilentlyContinue
     if ($cmd) {
@@ -612,6 +659,10 @@ $opencodeConfigDir = Expand-UserPath "~/.config/opencode"
 if ($opencodeSelected -and ((Test-Path -LiteralPath $opencodeConfigDir) -or (Resolve-OpenCodeCli) -or $DryRun)) {
     Write-Host "==> 同步 OpenCode 后台服务代理配置..." -ForegroundColor Cyan
     Sync-OpenCodeExtras -ProxyUrl $OpenCodeProxy
+}
+
+if (-not $Target) {
+    Sync-AndroidCli
 }
 
 Write-Host "同步完成。" -ForegroundColor Green
