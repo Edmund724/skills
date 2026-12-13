@@ -23,6 +23,7 @@
   - **删除前置（二选一）**：已合并进 `main`；或未合并时先提交改动并打 `archive/<worktree名>` tag 存档
   - **例外**：因冲突或待裁决需保留时，在最终回复中显式列出路径与原因
 - 使用 `gh` 读取 GitHub Issue/PR 时必须显式传 `--json`（如 `gh issue view <n> --json number,title,body,labels,comments`、`gh pr view <n> --json number,title,body,labels,comments,files`）或改用 `gh api`；禁止裸跑 `gh issue view` / `gh pr view`（含仅加 `--comments`），非 TTY 环境下会返回 exit 0 且无输出
+- 在沙箱内使用 `gh` 访问 GitHub API 时，若出现 `error connecting to api.github.com` 或 DNS 解析失败，直接申请在沙箱外重新执行失败的 `gh` 命令，避免在沙箱内重复重试
 
 ## 修改纪律与架构维护
 
