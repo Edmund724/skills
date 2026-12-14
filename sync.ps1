@@ -483,6 +483,26 @@ function Install-AndroidCli {
     Invoke-Native { & $CliPath --version } "Android CLI 初始化失败，请运行 android --version 检查安装"
 }
 
+function Remove-DuplicateGeminiAndroidCliSkill {
+    $geminiSkillsDir = Expand-UserPath "~/.gemini/config/skills"
+    $dupDir = Join-Path $geminiSkillsDir "android-cli"
+    if (Test-Path -LiteralPath $dupDir) {
+        if ($DryRun) {
+            Write-Action "将移除重复的 Gemini 局部技能副本（Antigravity 已直接读取 ~/.agents/skills）: $dupDir"
+        } else {
+            Remove-Item -LiteralPath $dupDir -Recurse -Force
+            Write-Action "已移除重复的 Gemini 局部技能副本: $dupDir"
+        }
+    }
+    if ((-not $DryRun) -and (Test-Path -LiteralPath $geminiSkillsDir -PathType Container)) {
+        $remaining = @(Get-ChildItem -LiteralPath $geminiSkillsDir -Force -ErrorAction SilentlyContinue)
+        if ($remaining.Count -eq 0) {
+            Remove-Item -LiteralPath $geminiSkillsDir -Force
+            Write-Action "已移除空的目录: $geminiSkillsDir"
+        }
+    }
+}
+
 function Sync-AndroidCli {
     $cli = (Get-Command android.exe -CommandType Application -ErrorAction SilentlyContinue).Path
     if (-not $cli) {
@@ -494,16 +514,19 @@ function Sync-AndroidCli {
 
     $skill = Expand-UserPath "~/.agents/skills/android-cli/SKILL.md"
     if (Test-Path -LiteralPath $skill -PathType Leaf) {
+        Remove-DuplicateGeminiAndroidCliSkill
         return
     }
     if ($DryRun) {
         Write-Action "将执行 android init，为检测到的 Agent 安装 android-cli 技能"
+        Remove-DuplicateGeminiAndroidCliSkill
         return
     }
     Invoke-Native { & $cli init } "未能安装 android-cli 技能，请根据上方 android init 的错误信息处理后重新同步"
     if (-not (Test-Path -LiteralPath $skill -PathType Leaf)) {
         throw "android init 执行后未找到 $skill，请检查 Android CLI 输出的技能安装目录。"
     }
+    Remove-DuplicateGeminiAndroidCliSkill
 }
 
 function Resolve-OpenCodeCli {
