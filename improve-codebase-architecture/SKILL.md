@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Improve Codebase Architecture
 
-Surface architectural friction and execute **deepening refactors**: turn shallow modules into deep ones to improve leverage, locality, and testability.
+Surface architectural friction and execute **deepening refactors** to improve leverage, locality, and testability. Keep refactors structural. Preserve business rules and observable behaviour, and track any explicitly approved behaviour changes separately.
 
 Ground every assessment and refactor in the codebase's exported types and shared design language:
 
@@ -50,12 +50,17 @@ Dispatch **implementer subagents** for all `auto-execute` candidates (and any `e
 
 - Run sequentially when candidates touch overlapping files; run in parallel in isolated `git worktree` branches when candidates touch disjoint areas.
 - Brief each subagent with compact context pointers (target files, relevant existing ADRs, `codebase-design` + `DEEPENING.md`, and the target seam/interface):
+  - Before editing, establish a baseline through the affected interface. Run relevant checks and record expected outcomes and any existing failures. Where coverage is thin, capture a reproducible example of the behaviour at risk.
   - Deepen the module behind a small interface named after the codebase's canonical types and domain symbols.
   - Apply `DEEPENING.md` seam discipline (only introduce a port when at least two adapters are justified) and **replace, don't layer** tests: test observable behaviour through the deepened interface, delete obsolete shallow tests, and remove orphaned code.
-  - Run relevant tests, typechecks, and builds until green.
+  - Run relevant tests, typechecks, and builds. Resolve any new failures and rerun the checks before integration. Return the baseline, commands, and results for the integration review.
 
-### 4. Integrate and clean up
+### 4. Integrate and recheck behaviour
 
-- Merge completed worktree branches back into the working branch and run verification across the combined changes.
+- Merge completed worktree branches back into the working branch. As the lead agent, independently review the full combined diff against the baseline. Trace affected callers and check that replacement tests still cover the original behaviour.
+- Rerun the relevant checks and examples on the integrated code. Compare outputs, errors, and side effects for the same inputs, including affected edge cases. Fix unintended differences and repeat the review before declaring completion.
 - Clean up every temporary worktree (`git worktree remove`), temporary branch (`git branch -D`, or tag `archive/<worktree>` first if unmerged without conflict resolution), and isolated build caches; explicitly report any worktree retained due to unresolved conflicts.
-- Report a concise summary of the scan scope (hot-spot window or cold-spot fallback), deepened modules, test updates, and any escalated items awaiting user input.
+
+### 5. Summarise the outcome
+
+In the final reply, briefly explain what changed in each module, which structural problem it addressed, and how tests changed. Include the scan scope and any pending decisions. State whether the verified behaviour matched the baseline, cite the checks and results, and flag any unverified paths or unresolved differences. List approved behaviour changes separately.
