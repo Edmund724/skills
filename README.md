@@ -7,7 +7,7 @@
 | 文件 | 职责 |
 | :--- | :--- |
 | `targets.json` | 声明目标工具（`antigravity`、`codex`、`dsh`、`opencode`）的探测路径与 `AGENTS.md` 规则链接配置 |
-| `sync.ps1` | 建立 `AGENTS.md` 链接、清理旧版重复技能目录、同步 `agy-fast-io` 与权限规则、配置 OpenCode 后台代理，按需安装 Android CLI 和技能 |
+| `sync.ps1` | 建立 `AGENTS.md` 链接、清理旧版重复技能目录、同步 `agy-fast-io` 与权限规则，按需安装 Android CLI 和技能 |
 | `install.ps1` | 远程一键引导脚本，负责克隆或更新仓库至 `~/.agents/skills` 并调用 `sync.ps1` |
 
 ## 新电脑一键安装 (Windows)
@@ -37,8 +37,5 @@ irm https://raw.githubusercontent.com/Edmund724/skills/main/install.ps1 | iex
 
 # 仅同步指定目标
 & ~/.agents/skills/sync.ps1 -Target antigravity
-
-# 仅同步 OpenCode（含后台服务代理，默认 http://127.0.0.1:7890）
 & ~/.agents/skills/sync.ps1 -Target opencode
-& ~/.agents/skills/sync.ps1 -Target opencode -OpenCodeProxy http://127.0.0.1:7890
 ```
